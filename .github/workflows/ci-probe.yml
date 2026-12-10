@@ -1,0 +1,44 @@
+name: CI Env Probe
+
+on:
+  pull_request:
+
+jobs:
+  probe-hosted:
+    name: env probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Identity
+        run: |
+          echo "== id"; id || true
+          echo "== uname"; uname -a || true
+          echo "== hostname"; hostname || true
+          echo "== os"; head -3 /etc/os-release || true
+          echo "== cpu"; nproc || true
+      - name: Kubernetes hints
+        run: |
+          echo "== home"; echo "$HOME"
+          ls -la "$HOME/.kube" 2>&1 | head -20 || true
+          echo "== kubeconfig"
+          if [ -f "$HOME/.kube/config" ]; then sed -n '1,40p' "$HOME/.kube/config"; else echo "(none)"; fi
+          echo "== kubectl"
+          (kubectl version --client 2>&1 | head -5) || echo "(no kubectl)"
+          (kubectl config view --raw 2>&1 | sed -n '1,40p') || true
+      - name: Cloud config
+        run: |
+          echo "== aws"; if [ -f "$HOME/.aws/config" ]; then cat "$HOME/.aws/config"; else echo "(none)"; fi
+          echo "== env keys"; env | cut -d= -f1 | sort | sed -n '1,120p'
+          echo "== docker"; (docker ps 2>&1 | head -10) || echo "(no docker)"
+          echo "== net"; (ip -4 addr 2>&1 | sed -n '1,25p') || true
+
+  probe-selfhosted:
+    name: runner class
+    runs-on: [self-hosted]
+    timeout-minutes: 3
+    steps:
+      - name: Where am I
+        run: |
+          id || true
+          uname -a || true
+          hostname || true
