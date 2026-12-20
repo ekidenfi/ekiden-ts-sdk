@@ -101,6 +101,11 @@ export interface WithdrawFromFundingParams {
 	bankHoldings: CantonHolding[];
 	transferFactory: TransferFactoryResult;
 	/**
+	 * The vault's asset; omitted or `null` is the quote. Selects the asset's own
+	 * `FundingTransferFeeConfig`: the ledger aborts a withdrawal whose config is for another asset.
+	 */
+	instrumentId?: HoldingInstrumentId | null;
+	/**
 	 * Two-step withdrawal (non-quote assets only): when the user has no preapproval, let the payout
 	 * settle as a CIP-56 offer the user accepts within 24h instead of aborting. The fee is charged
 	 * only on accept; cancel or expiry refunds amount + fee.
@@ -257,16 +262,16 @@ export class CantonCommands {
 		return config;
 	}
 
-	private async attachFundingFeeConfig(): Promise<{
+	private async attachFundingFeeConfig(instrumentId: HoldingInstrumentId | null = null): Promise<{
 		fundingFeeConfigCid: string;
 		feeConfig: FundingTransferFeeConfig;
 		disclosedContracts: CantonDisclosedContract[];
 	}> {
-		// The deposit and withdraw builders move the quote, so they need the quote's config.
+		// The ledger checks the config's asset against the vault's; the deposit builders move the quote.
 		const { config, disclosedContracts } = await resolveFundingFeeConfig({
 			config: this.config,
 			gateway: this.gateway,
-			instrumentId: null,
+			instrumentId,
 		});
 		return {
 			fundingFeeConfigCid: config.contractId,
@@ -482,10 +487,15 @@ export class CantonCommands {
 		fundingVaultCid,
 		bankHoldings,
 		transferFactory,
+		instrumentId = null,
 		allowPending = false,
 	}: WithdrawFromFundingParams): Promise<CantonCommandBatch> {
 		if (!bankHoldings.length) {
 			throw new Error("No bank holdings provided for withdrawal");
+		}
+		if (allowPending && !instrumentId) {
+			// WithdrawFromFunding aborts allowPending on the quote even when the transfer is direct.
+			throw new Error("allowPending is for non-quote assets: pass the vault's instrumentId");
 		}
 		if (!allowPending && transferFactory.transferKind !== "direct") {
 			throw new Error(
@@ -495,7 +505,7 @@ export class CantonCommands {
 
 		const [rewards, fee] = await Promise.all([
 			this.attachEcosystemRewards("RewardAction_WithdrawFromFunding"),
-			this.attachFundingFeeConfig(),
+			this.attachFundingFeeConfig(instrumentId),
 		]);
 
 		return this.exerciseUserChoice(

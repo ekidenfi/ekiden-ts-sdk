@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "bun:test";
 import { CantonCommands } from "../src/modules/canton/commands";
+import type { CantonGatewayClient } from "../src/modules/canton/gateway";
 import { CantonRegistryClient } from "../src/modules/canton/registry";
 import type { CantonConfig } from "../src/modules/canton/types";
 
@@ -89,4 +90,90 @@ test("acceptTransferInstruction exercises TransferInstruction_Accept", () => {
 	expect("ExerciseCommand" in command && command.ExerciseCommand.choice).toBe(
 		"TransferInstruction_Accept"
 	);
+});
+
+const EXAU = { admin: "ember-gold::1220ad", id: "eXAU" };
+
+const feeConfig = (contractId: string, instrumentId: unknown) => ({
+	synchronizerId: "sync::1",
+	createdEvent: {
+		contractId,
+		templateId: "pkg:FundingFee:FundingTransferFeeConfig",
+		createdEventBlob: `blob-${contractId}`,
+		createArgument: {
+			platform: "platform::1220",
+			bank: "bank::1220",
+			feeReceiver: "fees::1220",
+			depositFeeCents: 100,
+			withdrawFeeCents: 50,
+			instrumentId,
+		},
+	},
+});
+
+const gateway = {
+	getContracts: async () => ({
+		contracts: [feeConfig("00quotecfg", null), feeConfig("00goldcfg", EXAU)],
+	}),
+} as unknown as CantonGatewayClient;
+
+const withdrawParams = {
+	partyId: USER,
+	amount: "40",
+	fundingVaultCid: "00vault",
+	bankHoldings: [
+		{
+			contractId: "00bankholding",
+			amount: "50",
+			createdEventBlob: "h",
+			templateId: "reg:Holding",
+			provider: "",
+		},
+	],
+	transferFactory: {
+		factoryId: "00factory",
+		transferKind: "offer" as const,
+		transferExtraArgs: { context: { values: {} }, meta: { values: {} } },
+		disclosedContracts: [],
+	},
+};
+
+const withdrawCommands = () =>
+	new CantonCommands(
+		{ ...config, gatewayBaseUrl: "https://gateway.test" } as CantonConfig,
+		undefined,
+		gateway
+	);
+
+test("withdrawFromFunding with allowPending attaches the asset's own fee config", async () => {
+	const batch = await withdrawCommands().withdrawFromFunding({
+		...withdrawParams,
+		instrumentId: EXAU,
+		allowPending: true,
+	});
+
+	const [command] = batch.commands;
+	expect("ExerciseCommand" in command && command.ExerciseCommand.choiceArgument).toMatchObject({
+		fundingFeeConfigCid: "00goldcfg",
+		allowPending: true,
+	});
+	expect(batch.disclosedContracts?.map((contract) => contract.contractId)).toContain("00goldcfg");
+});
+
+test("withdrawFromFunding refuses allowPending on the quote", async () => {
+	expect(
+		withdrawCommands().withdrawFromFunding({ ...withdrawParams, allowPending: true })
+	).rejects.toThrow("allowPending is for non-quote assets");
+});
+
+test("withdrawFromFunding keeps the quote's fee config by default", async () => {
+	const batch = await withdrawCommands().withdrawFromFunding({
+		...withdrawParams,
+		transferFactory: { ...withdrawParams.transferFactory, transferKind: "direct" },
+	});
+
+	const [command] = batch.commands;
+	const args = "ExerciseCommand" in command ? command.ExerciseCommand.choiceArgument : {};
+	expect(args.fundingFeeConfigCid).toBe("00quotecfg");
+	expect("allowPending" in args).toBe(false);
 });
