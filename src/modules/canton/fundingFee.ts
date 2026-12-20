@@ -129,6 +129,11 @@ export const resolveFundingFeeConfig = async ({
 		throw new Error("Funding fee config requires canton.gatewayBaseUrl and canton.packageName");
 	}
 
+	// The ledger tags the quote's config `None` (`Collateral.collateralTag`), so the quote's own id
+	// selects it too.
+	const quote = { admin: config.instrumentAdmin, id: config.instrumentId };
+	const asset = instrumentId && sameInstrument(instrumentId, quote) ? null : instrumentId;
+
 	const response = await gateway.getContracts({
 		templateId: gatewayTemplateId(config.packageName, "FundingFee", "FundingTransferFeeConfig"),
 	});
@@ -136,13 +141,11 @@ export const resolveFundingFeeConfig = async ({
 	const candidates = response.contracts
 		.map((contract) => parseFeeConfig(contract, config.synchronizerId))
 		.filter((entry): entry is FundingTransferFeeConfig => entry != null)
-		.filter((entry) => sameInstrument(entry.instrumentId, instrumentId));
+		.filter((entry) => sameInstrument(entry.instrumentId, asset));
 
 	if (!candidates.length) {
-		const asset = instrumentId
-			? `${instrumentId.admin}::${instrumentId.id}`
-			: "the quote asset";
-		throw new Error(`No active FundingTransferFeeConfig for ${asset} found on Canton Gateway`);
+		const name = asset ? `${asset.admin}::${asset.id}` : "the quote asset";
+		throw new Error(`No active FundingTransferFeeConfig for ${name} found on Canton Gateway`);
 	}
 
 	// Prefer a config matching this deployment's platform when identifiable.
