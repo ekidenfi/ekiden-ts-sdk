@@ -305,7 +305,6 @@ export const findTransferOffersInContracts = (
 	return offers;
 };
 
-/** Find a transfer preapproval owned by a party among raw active-contract entries */
 const readTextLike = (value: unknown): string => {
 	if (typeof value === "string") return value;
 	const obj = readObj(value);
