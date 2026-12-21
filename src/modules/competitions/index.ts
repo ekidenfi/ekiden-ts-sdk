@@ -5,7 +5,6 @@ export type {
 	CompetitionLeaderboardParams,
 	CompetitionLeaderboardResponse,
 	CompetitionMetric,
-	CompetitionPlacementParams,
 	CompetitionPlacementResponse,
 	CompetitionScoringConfig,
 	CompetitionStatus,

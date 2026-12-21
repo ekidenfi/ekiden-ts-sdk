@@ -2,7 +2,6 @@ import { BaseHttpClient } from "@/core/base";
 import type {
 	CompetitionLeaderboardParams,
 	CompetitionLeaderboardResponse,
-	CompetitionPlacementParams,
 	CompetitionPlacementResponse,
 	CompetitionSummary,
 	ListCompetitionsParams,
@@ -33,15 +32,12 @@ export class CompetitionClient extends BaseHttpClient {
 		);
 	}
 
-	async getCompetitionPlacement(
-		slug: string,
-		params: CompetitionPlacementParams = {}
-	): Promise<CompetitionPlacementResponse> {
+	async getCompetitionPlacement(slug: string): Promise<CompetitionPlacementResponse> {
 		this.ensureAuth();
 		return this.request<CompetitionPlacementResponse>(
 			`${userCompetitionPath(slug)}/placement`,
 			{},
-			{ auth: true, query: params }
+			{ auth: true }
 		);
 	}
 }
