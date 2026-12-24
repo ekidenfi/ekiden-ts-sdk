@@ -1,5 +1,5 @@
 import { resolveEcosystemRewardsHook } from "./ecosystemRewards";
-import { resolveFundingFeeConfig } from "./fundingFee";
+import { isQuoteInstrument, resolveFundingFeeConfig } from "./fundingFee";
 import type { CantonGatewayClient } from "./gateway";
 import type { CantonRegistryClient } from "./registry";
 import type {
@@ -100,6 +100,27 @@ export interface WithdrawFromFundingParams {
 	/** Platform (admin party) holdings, disclosed to the user for the payout */
 	bankHoldings: CantonHolding[];
 	transferFactory: TransferFactoryResult;
+	/**
+	 * The vault's asset; omitted or `null` is the quote. Selects the asset's own
+	 * `FundingTransferFeeConfig`: the ledger aborts a withdrawal whose config is for another asset.
+	 */
+	instrumentId?: HoldingInstrumentId | null;
+	/**
+	 * Two-step withdrawal (non-quote assets only): when the user has no preapproval, let the payout
+	 * settle as a CIP-56 offer the user accepts within 24h instead of aborting. The fee is charged
+	 * only on accept; cancel or expiry refunds amount + fee.
+	 */
+	allowPending?: boolean;
+}
+
+export interface CancelPendingWithdrawalParams {
+	partyId: string;
+	/** `PendingFundingWithdrawal` contract id */
+	pendingWithdrawalCid: string;
+	/** The asset's current `FundingVault`, credited amount + fee */
+	fundingVaultCid: string;
+	/** Registry REJECT choice context of the withdrawal's transfer instruction */
+	rejectContext: TransferOfferAcceptContext;
 }
 
 export interface ArchivePreapproveTransfersParams {
@@ -241,16 +262,16 @@ export class CantonCommands {
 		return config;
 	}
 
-	private async attachFundingFeeConfig(): Promise<{
+	private async attachFundingFeeConfig(instrumentId: HoldingInstrumentId | null = null): Promise<{
 		fundingFeeConfigCid: string;
 		feeConfig: FundingTransferFeeConfig;
 		disclosedContracts: CantonDisclosedContract[];
 	}> {
-		// The deposit and withdraw builders move the quote, so they need the quote's config.
+		// The ledger checks the config's asset against the vault's; the deposit builders move the quote.
 		const { config, disclosedContracts } = await resolveFundingFeeConfig({
 			config: this.config,
 			gateway: this.gateway,
-			instrumentId: null,
+			instrumentId,
 		});
 		return {
 			fundingFeeConfigCid: config.contractId,
@@ -466,11 +487,17 @@ export class CantonCommands {
 		fundingVaultCid,
 		bankHoldings,
 		transferFactory,
+		instrumentId = null,
+		allowPending = false,
 	}: WithdrawFromFundingParams): Promise<CantonCommandBatch> {
 		if (!bankHoldings.length) {
 			throw new Error("No bank holdings provided for withdrawal");
 		}
-		if (transferFactory.transferKind !== "direct") {
+		if (allowPending && isQuoteInstrument(this.config, instrumentId)) {
+			// WithdrawFromFunding aborts allowPending on the quote even when the transfer is direct.
+			throw new Error("allowPending is for non-quote assets: pass the vault's instrumentId");
+		}
+		if (!allowPending && transferFactory.transferKind !== "direct") {
 			throw new Error(
 				"Direct transfer is required for withdrawal; enable transfer preapproval first"
 			);
@@ -478,7 +505,7 @@ export class CantonCommands {
 
 		const [rewards, fee] = await Promise.all([
 			this.attachEcosystemRewards("RewardAction_WithdrawFromFunding"),
-			this.attachFundingFeeConfig(),
+			this.attachFundingFeeConfig(instrumentId),
 		]);
 
 		return this.exerciseUserChoice(
@@ -495,6 +522,8 @@ export class CantonCommands {
 				transferMeta: { values: {} },
 				ecosystemRewards: rewards.ecosystemRewards,
 				fundingFeeConfigCid: fee.fundingFeeConfigCid,
+				// Optional Bool on-ledger: omitted (None) keeps a pending payout an error.
+				...(allowPending ? { allowPending: true } : {}),
 			},
 			mergeDisclosedContracts(
 				[this.buildUserDisclosedContract()],
@@ -562,6 +591,39 @@ export class CantonCommands {
 			],
 			synchronizerId: this.config.synchronizerId,
 		};
+	}
+
+	/**
+	 * `CancelPendingWithdrawal`: rejects a two-step withdrawal's offer and refunds amount + fee to
+	 * the funding vault. The user observes the record and the instruction and owns the vault, so
+	 * only the registry's reject context needs disclosing besides the user registry.
+	 */
+	cancelPendingWithdrawal({
+		partyId,
+		pendingWithdrawalCid,
+		fundingVaultCid,
+		rejectContext,
+	}: CancelPendingWithdrawalParams): CantonCommandBatch {
+		return this.exerciseUserChoice(
+			"cancel-pending-withdrawal",
+			partyId,
+			"CancelPendingWithdrawal",
+			{
+				user: partyId,
+				pendingWithdrawal: pendingWithdrawalCid,
+				fundingVault: fundingVaultCid,
+				extraArgs: rejectContext.extraArgs,
+			},
+			mergeDisclosedContracts(
+				[this.buildUserDisclosedContract()],
+				rejectContext.disclosedContracts
+			)
+		);
+	}
+
+	/** Accepts any CIP-56 transfer instruction, e.g. a two-step withdrawal's offer. */
+	acceptTransferInstruction(params: AcceptTransferOfferParams): CantonCommandBatch {
+		return this.acceptTransferOffer(params);
 	}
 
 	acceptTransferOffer({

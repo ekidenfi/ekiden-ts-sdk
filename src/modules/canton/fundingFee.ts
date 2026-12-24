@@ -59,6 +59,17 @@ const readInstrumentId = (value: unknown): HoldingInstrumentId | null => {
 const sameInstrument = (a: HoldingInstrumentId | null, b: HoldingInstrumentId | null): boolean =>
 	a === null || b === null ? a === b : a.admin === b.admin && a.id === b.id;
 
+/**
+ * Whether `instrumentId` names the quote: `null`, or the configured quote's own id. The ledger tags
+ * both `None` (`Collateral.collateralTag`).
+ */
+export const isQuoteInstrument = (
+	config: CantonConfig,
+	instrumentId: HoldingInstrumentId | null
+): boolean =>
+	instrumentId === null ||
+	sameInstrument(instrumentId, { admin: config.instrumentAdmin, id: config.instrumentId });
+
 /** Matches on-ledger `FundingFee.fundingFeeCentsToDecimal` (cents → Decimal). */
 export const fundingFeeCentsToDecimal = (cents: number): string => new BN(cents).div(100).toFixed();
 
@@ -129,10 +140,7 @@ export const resolveFundingFeeConfig = async ({
 		throw new Error("Funding fee config requires canton.gatewayBaseUrl and canton.packageName");
 	}
 
-	// The ledger tags the quote's config `None` (`Collateral.collateralTag`), so the quote's own id
-	// selects it too.
-	const quote = { admin: config.instrumentAdmin, id: config.instrumentId };
-	const asset = instrumentId && sameInstrument(instrumentId, quote) ? null : instrumentId;
+	const asset = isQuoteInstrument(config, instrumentId) ? null : instrumentId;
 
 	const response = await gateway.getContracts({
 		templateId: gatewayTemplateId(config.packageName, "FundingFee", "FundingTransferFeeConfig"),
