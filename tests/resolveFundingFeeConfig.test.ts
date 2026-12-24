@@ -82,3 +82,70 @@ test("resolveFundingFeeConfig fails when the asset has no config", async () => {
 		})
 	).rejects.toThrow("No active FundingTransferFeeConfig for usd1::1220::USD1");
 });
+
+test("resolveFundingFeeConfig selects the quote's config by the quote's own id", async () => {
+	// The ledger tags the quote's config `None` (`collateralTag`), whichever way the caller names it.
+	const withQuote = {
+		...config,
+		instrumentAdmin: "usdc-registrar::1220bb",
+		instrumentId: "USDCx",
+	};
+	const { config: resolved } = await resolveFundingFeeConfig({
+		config: withQuote,
+		gateway,
+		instrumentId: { admin: "usdc-registrar::1220bb", id: "USDCx" },
+	});
+
+	expect(resolved.contractId).toBe("00quote");
+});
+
+test("resolveFundingFeeConfig reads instrumentId in the gateway's protobuf encoding", async () => {
+	const proto = (contractId: string, instrumentId: unknown) => ({
+		synchronizerId: "global-domain::1220",
+		createdEvent: {
+			contractId,
+			templateId: "pkg:FundingFee:FundingTransferFeeConfig",
+			createdEventBlob: `blob-${contractId}`,
+			createArgument: {
+				fields: [
+					{ label: "platform", value: { party: PLATFORM } },
+					{ label: "bank", value: { party: "bank::1220" } },
+					{ label: "feeReceiver", value: { party: "fees::1220" } },
+					{ label: "depositFeeCents", value: { int64: "2500" } },
+					{ label: "withdrawFeeCents", value: { int64: "50" } },
+					{ label: "instrumentId", value: instrumentId },
+				],
+			},
+		},
+	});
+	const protoGateway = {
+		getContracts: async () => ({
+			contracts: [
+				proto("00gold", {
+					optional: {
+						value: {
+							record: {
+								fields: [
+									{ label: "admin", value: { party: EXAU.admin } },
+									{ label: "id", value: { text: EXAU.id } },
+								],
+							},
+						},
+					},
+				}),
+				proto("00quote", { optional: {} }),
+			],
+		}),
+	} as unknown as CantonGatewayClient;
+
+	const quote = await resolveFundingFeeConfig({ config, gateway: protoGateway });
+	const gold = await resolveFundingFeeConfig({
+		config,
+		gateway: protoGateway,
+		instrumentId: EXAU,
+	});
+
+	expect(quote.config.contractId).toBe("00quote");
+	expect(gold.config.contractId).toBe("00gold");
+	expect(gold.config.depositFee).toBe("25");
+});
