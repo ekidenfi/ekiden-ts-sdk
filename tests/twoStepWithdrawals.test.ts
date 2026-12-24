@@ -166,6 +166,16 @@ test("withdrawFromFunding refuses allowPending on the quote", async () => {
 	).rejects.toThrow("allowPending is for non-quote assets");
 });
 
+test("withdrawFromFunding refuses allowPending on the quote's own id", async () => {
+	expect(
+		withdrawCommands().withdrawFromFunding({
+			...withdrawParams,
+			instrumentId: { admin: config.instrumentAdmin, id: config.instrumentId },
+			allowPending: true,
+		})
+	).rejects.toThrow("allowPending is for non-quote assets");
+});
+
 test("withdrawFromFunding keeps the quote's fee config by default", async () => {
 	const batch = await withdrawCommands().withdrawFromFunding({
 		...withdrawParams,

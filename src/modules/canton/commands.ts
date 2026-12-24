@@ -1,5 +1,5 @@
 import { resolveEcosystemRewardsHook } from "./ecosystemRewards";
-import { resolveFundingFeeConfig } from "./fundingFee";
+import { isQuoteInstrument, resolveFundingFeeConfig } from "./fundingFee";
 import type { CantonGatewayClient } from "./gateway";
 import type { CantonRegistryClient } from "./registry";
 import type {
@@ -493,7 +493,7 @@ export class CantonCommands {
 		if (!bankHoldings.length) {
 			throw new Error("No bank holdings provided for withdrawal");
 		}
-		if (allowPending && !instrumentId) {
+		if (allowPending && isQuoteInstrument(this.config, instrumentId)) {
 			// WithdrawFromFunding aborts allowPending on the quote even when the transfer is direct.
 			throw new Error("allowPending is for non-quote assets: pass the vault's instrumentId");
 		}
