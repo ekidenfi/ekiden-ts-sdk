@@ -1,4 +1,6 @@
-import { resolveEcosystemRewardsHook } from "./ecosystemRewards";
+import { ValidationError } from "@/core/errors";
+import { readPartyLike } from "./contracts";
+import { readCreateArgument, resolveEcosystemRewardsHook } from "./ecosystemRewards";
 import { resolveFundingFeeConfig } from "./fundingFee";
 import type { CantonGatewayClient } from "./gateway";
 import type { CantonRegistryClient } from "./registry";
@@ -277,12 +279,22 @@ export class CantonCommands {
 		};
 	}
 
+	/**
+	 * `CreateEkidenUser` has no on-ledger uniqueness (Daml has no contract keys), and a second
+	 * registration creates a second Funding and Cross vault at the same derived addresses. Each
+	 * counts transfer request ids from 0, so the user's transfers collide and get stuck. This
+	 * refuses a party that already has an `EkidenUser` with this platform, and keys the command
+	 * id on the party so the participant deduplicates a resubmission that races the check.
+	 */
 	async registerUser({
 		partyId,
 		displayName = "Ekiden User",
 	}: RegisterUserParams): Promise<CantonCommandBatch> {
+		if (await this.isRegistered(partyId)) {
+			throw new ValidationError(`Party ${partyId} is already registered`, "partyId");
+		}
 		const rewards = await this.attachEcosystemRewards("RewardAction_CreateUser");
-		return this.exerciseUserChoice(
+		const batch = this.exerciseUserChoice(
 			"create-ekiden-user",
 			partyId,
 			"CreateEkidenUser",
@@ -293,6 +305,23 @@ export class CantonCommands {
 			},
 			mergeDisclosedContracts([this.buildUserDisclosedContract()], rewards.disclosedContracts)
 		);
+		return { ...batch, commandId: `create-ekiden-user-${partyId}` };
+	}
+
+	/** Whether `partyId` already has an `EkidenUser` with this platform. Needs the gateway. */
+	async isRegistered(partyId: string): Promise<boolean> {
+		if (!this.gateway) return false;
+		const { contracts } = await this.gateway.getContracts({
+			partyId,
+			templateId: this.ekidenUserTemplateId,
+		});
+		return contracts.some((contract) => {
+			const fields = readCreateArgument(contract.createdEvent.createArgument);
+			return (
+				readPartyLike(fields.user) === partyId &&
+				readPartyLike(fields.platform) === this.config.adminPartyId
+			);
+		});
 	}
 
 	async createSubAccountWithVault({

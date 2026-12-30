@@ -88,7 +88,7 @@ const readDamlTimestamp = (value: Record<string, unknown> | undefined): string =
 	return "";
 };
 
-const readPartyLike = (value: unknown): string => {
+export const readPartyLike = (value: unknown): string => {
 	if (typeof value === "string") return value;
 	if (value && typeof value === "object") {
 		return readDamlParty(value as Record<string, unknown>);
